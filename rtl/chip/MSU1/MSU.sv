@@ -1,6 +1,6 @@
 // This module is responsible for exposing MSU registers to the SNES for it to control
 
-module MSU
+module MSU #(parameter ARM_HOST = 1'b0)
 (
 	input             CLK,
 	input             RST_N,
@@ -16,7 +16,7 @@ module MSU
 	output            MSU_SEL,
 
 	output reg [15:0] track_num,
-	output            track_request,
+	output reg        track_request,
 	input             track_mounting,
 
 	// Audio player control
@@ -30,6 +30,7 @@ module MSU
 	output reg [31:0] data_addr,
 	input       [7:0] data,
 	input             data_ack,
+	input             data_boot,
 	output reg        data_seek,
 	output reg        data_req
 );
@@ -74,10 +75,12 @@ always @(posedge CLK) begin
 		volume <= 0;
 		status_audio_playing <= 0;
 		status_audio_repeat <= 0;
-		status_data_busy <= 0;
+		status_data_busy <= data_boot;
 		track_mounting_old <= 0;
 		data_req <= 0;
-		data_seek <= 0;
+		data_seek <= data_boot;
+		data_rd_old <= 0;
+		data_ack_1 <= 0;
 	end
 	else begin
 		// Reset our request trigger for pulsing
@@ -105,8 +108,9 @@ always @(posedge CLK) begin
 				3: begin 
 						MSU_SEEK[31:24] <= DIN; // Data seek address. MSU_SEEK, MSB byte
 						data_addr <= {DIN, MSU_SEEK[23:0]};
-						data_seek <= 1;
-						status_data_busy <= 1;
+						// A music-only pack has no data to seek.
+						data_seek <= !ARM_HOST || data_boot;
+						status_data_busy <= !ARM_HOST || data_boot;
 					end
 
 				4: MSU_TRACK[7:0] <= DIN; // MSU_Track LSB
@@ -114,28 +118,34 @@ always @(posedge CLK) begin
 						MSU_TRACK[15:8] <= DIN; // MSU_Track MSB
 						track_num <= {DIN, MSU_TRACK[7:0]};
 						track_request <= 1;
+						if (ARM_HOST) begin
+							status_audio_playing <= 0;
+							status_audio_repeat <= 0;
+						end
 					end
 
 				6: volume <= DIN; // MSU Audio Volume
 
 				// MSU Audio state control
-				7: begin
+				7: if (!ARM_HOST || !track_request) begin
 						status_audio_repeat <= DIN[1];
-						status_audio_playing <= DIN[0];
+						status_audio_playing <= DIN[0] && (!ARM_HOST || !status_track_missing);
 					end
 			endcase
 		end
 
-		// Advance data pointer after read
+		// The MiST host consumes a byte at the CPU/DMA bus-cycle edge.
+		// An unrelated address change cannot consume a byte.
 		data_rd_old <= data_rd;
-		if (data_rd_old & ~data_rd) begin
+		if (ARM_HOST ? (data_rd && data_boot && SYSCLKF_CE && WR_N) :
+		               (data_rd_old && !data_rd)) begin
 			data_addr <= data_addr + 1;
 			data_req <= 1'b1;
 		end
 		
 		case (ADDR[2:0])
 			0: DOUT <= MSU_STATUS;
-			1: DOUT <= data;
+			1: DOUT <= ARM_HOST && (status_data_busy || !data_boot) ? 8'd0 : data;
 			2: DOUT <= "S";
 			3: DOUT <= "-";
 			4: DOUT <= "M";

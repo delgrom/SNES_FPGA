@@ -112,6 +112,7 @@ module main (
 	output            MSU_DATA_SEEK,
 	output            MSU_DATA_REQ,
 	input             MSU_ENABLE,
+	input             MSU_DATA_BOOT,
 
 	output     [15:0] AUDIO_L,
 	output     [15:0] AUDIO_R
@@ -127,6 +128,7 @@ parameter USE_SPC7110 = 1'b1;
 parameter USE_BSX = 1'b1;
 parameter USE_MSU = 1'b1;
 parameter HAVE_MLAB = "TRUE";
+parameter MSU_ARM_HOST = 1'b0;
 
 wire [23:0] CA;
 wire        CPURD_N;
@@ -249,7 +251,7 @@ wire        MSU_SEL;
 
 generate
 if (USE_MSU == 1'b1) begin
-MSU MSU
+MSU #(.ARM_HOST(MSU_ARM_HOST)) MSU
 (
 	.CLK(MCLK),
 	.RST_N(RESET_N),
@@ -265,6 +267,7 @@ MSU MSU
 	.MSU_SEL(MSU_SEL),
 
 	.data_addr(MSU_DATA_ADDR),
+	.data_boot(MSU_ARM_HOST && MSU_DATA_BOOT),
 	.data(MSU_DATA),
 	.data_ack(MSU_DATA_ACK),
 	.data_seek(MSU_DATA_SEEK),

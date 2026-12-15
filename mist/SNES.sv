@@ -292,12 +292,20 @@ wire        i2c_ack;
 wire        i2c_end;
 `endif
 
+`ifdef MIST_MSU1_AUDIO
+localparam [31:0] MSU1_FEATURE = 32'h0078_0000;
+localparam MSU_ARM_HOST = 1'b1;
+`else
+localparam [31:0] MSU1_FEATURE = 0;
+localparam MSU_ARM_HOST = 1'b0;
+`endif
+
 user_io #(
 	.ROM_DIRECT_UPLOAD(DIRECT_UPLOAD),
 `ifdef DUAL_SDRAM
 	.STRLEN($size(CONF_STR)>>3),
 `endif
-	.FEATURES(32'h0 | (BIG_OSD << 13) | (HDMI << 14))
+	.FEATURES(MSU1_FEATURE | (BIG_OSD << 13) | (HDMI << 14))
 ) user_io (
 	.clk_sys(clk_sys),
 	.clk_sd(clk_sys),
@@ -438,8 +446,7 @@ wire        bsram_rd = ~BSRAM_CE_N & (~BSRAM_RD_N || rom_type[7:4] == 4'hC);
 reg         bsram_rdD;
 wire        bsram_wr = ~BSRAM_CE_N & ~BSRAM_WE_N;
 reg         bsram_wrD;
-wire        bsram_req;
-reg         bsram_req_reg;
+reg         bsram_req = 0;
 
 wire        VRAM_OE_N;
 
@@ -448,8 +455,7 @@ reg  [14:0] vram1_addr_sd;
 wire        VRAM1_WE_N;
 wire  [7:0] VRAM1_D, VRAM1_Q;
 reg   [7:0] vram1_din;
-wire        vram1_req;
-reg         vram1_req_reg;
+reg         vram1_req = 0;
 reg         vram1_we_nD;
 
 wire [15:0] VRAM2_ADDR;
@@ -457,8 +463,7 @@ reg  [14:0] vram2_addr_sd;
 wire        VRAM2_WE_N;
 wire  [7:0] VRAM2_D, VRAM2_Q;
 reg   [7:0] vram2_din;
-wire        vram2_req;
-reg         vram2_req_reg;
+reg         vram2_req = 0;
 reg         vram2_we_nD;
 
 wire [15:0] ARAM_ADDR;
@@ -477,7 +482,7 @@ wire        aram_rd = ~ARAM_CE_N & ~ARAM_OE_N;
 reg         aram_rd_last;
 wire        aram_wr = ~ARAM_CE_N & ~ARAM_WE_N;
 reg         aram_wr_last;
-wire        aram_req;
+reg         aram_req = 0;
 wire        aram_req_reg;
 
 wire        DOT_CLK_CE;
@@ -605,7 +610,7 @@ dpram #(17)	wram
 	.address_a(WRAM_ADDR),
 	.data_a(WRAM_D),
 	.wren_a(~WRAM_CE_N & ~WRAM_WE_N),
-	.q_a(WRAM_Q),
+	.q_a(WRAM_Q)
 /*
 	// clear the RAM on loading
 	.address_b(mem_fill_addr[16:0]),
@@ -622,7 +627,7 @@ dpram_dif #(16,8,15,16) aram
 	.address_a(ARAM_ADDR),
 	.data_a(ARAM_D),
 	.wren_a(~ARAM_CE_N & ~ARAM_WE_N),
-	.q_A(ARAM_Q),
+	.q_A(ARAM_Q)
 /*
 	// clear the RAM on loading
 	.address_b(spc_download ? addr_download[15:1] : mem_fill_addr[15:1]),
@@ -868,7 +873,19 @@ wire [16:0] io_addr = ioctl_addr >= 17'h00100 && ioctl_addr < 17'h10100 ? ioctl_
                       ioctl_addr >= 17'h10100 ? {1'b1, ioctl_addr[7:0]} :
                       ioctl_addr[16:0];
 
-main #(.USE_DSPn(1'b1), .USE_CX4(EXTRA_CHIPS_2), .USE_SDD1(EXTRA_CHIPS_1), .USE_SA1(EXTRA_CHIPS_1), .USE_GSU(EXTRA_CHIPS_1), .USE_DLH(1'b1), .USE_SPC7110(EXTRA_CHIPS_2), .USE_BSX(1'b0), .HAVE_MLAB("FALSE")) main
+wire [15:0] snes_audio_l, snes_audio_r;
+
+`ifdef MIST_MSU1_AUDIO
+wire [15:0] msu_track;
+wire [7:0] msu_volume;
+wire msu_enabled, msu_track_request, msu_track_mounting, msu_track_missing;
+wire msu_audio_stop, msu_repeat, msu_playing, msu_data_seek, msu_data_ack;
+wire msu_video_enabled, msu_data_req;
+wire [31:0] msu_data_addr;
+wire [7:0] msu_data;
+`endif
+
+main #(.USE_DSPn(1'b1), .USE_CX4(EXTRA_CHIPS_2), .USE_SDD1(EXTRA_CHIPS_1), .USE_SA1(EXTRA_CHIPS_1), .USE_GSU(EXTRA_CHIPS_1), .USE_DLH(1'b1), .USE_SPC7110(EXTRA_CHIPS_2), .USE_BSX(1'b0), .HAVE_MLAB("FALSE"), .MSU_ARM_HOST(MSU_ARM_HOST)) main
 (
 	.RESET_N(RESET_N),
 
@@ -974,6 +991,23 @@ main #(.USE_DSPn(1'b1), .USE_CX4(EXTRA_CHIPS_2), .USE_SDD1(EXTRA_CHIPS_1), .USE_
 	.DBG_BG_EN(5'b11111),
 	.DBG_CPU_EN(1'b1),
 
+`ifdef MIST_MSU1_AUDIO
+	.MSU_TRACK_NUM(msu_track),
+	.MSU_TRACK_REQUEST(msu_track_request),
+	.MSU_TRACK_MOUNTING(msu_track_mounting),
+	.MSU_TRACK_MISSING(msu_track_missing),
+	.MSU_VOLUME(msu_volume),
+	.MSU_AUDIO_STOP(msu_audio_stop),
+	.MSU_AUDIO_REPEAT(msu_repeat),
+	.MSU_AUDIO_PLAYING(msu_playing),
+	.MSU_DATA_ADDR(msu_data_addr),
+	.MSU_DATA(msu_data),
+	.MSU_DATA_BOOT(msu_video_enabled),
+	.MSU_DATA_ACK(msu_data_ack),
+	.MSU_DATA_SEEK(msu_data_seek),
+	.MSU_DATA_REQ(msu_data_req),
+	.MSU_ENABLE(msu_enabled),
+`else
 	.MSU_TRACK_NUM(),
 	.MSU_TRACK_REQUEST(),
 	.MSU_TRACK_MOUNTING(1'b0),
@@ -988,9 +1022,10 @@ main #(.USE_DSPn(1'b1), .USE_CX4(EXTRA_CHIPS_2), .USE_SDD1(EXTRA_CHIPS_1), .USE_
 	.MSU_DATA_SEEK(),
 	.MSU_DATA_REQ(),
 	.MSU_ENABLE(1'b0),
+`endif
 
-	.AUDIO_L(audioL),
-	.AUDIO_R(audioR)
+	.AUDIO_L(snes_audio_l),
+	.AUDIO_R(snes_audio_r)
 );
 
 //////////////////   VIDEO   //////////////////
@@ -1074,6 +1109,48 @@ assign HDMI_PCLK = clk_hdmi;
 
 //////////////////   AUDIO   //////////////////
 wire [15:0] audioL, audioR;
+
+`ifdef MIST_MSU1_AUDIO
+`ifdef USE_CLOCK_50
+localparam integer MSU_CLOCK_HZ = 21477000;
+localparam integer MSU_PCM_BITS = 13, MSU_DATA_BITS = 15;
+`else
+localparam integer MSU_CLOCK_HZ = 21471429;
+localparam integer MSU_PCM_BITS = 11, MSU_DATA_BITS = 14;
+`endif
+msu1_audio_stream #(.CLOCK_HZ(MSU_CLOCK_HZ), .BUFFER_BITS(MSU_PCM_BITS),
+                    .DATA_BUFFER_BITS(MSU_DATA_BITS)) msu_audio (
+	.clk(clk_sys),
+	.reset(!locked || !RESET_N),
+	.spi_sck(SPI_SCK),
+	.spi_ss2(SPI_SS2),
+	.spi_di(SPI_DI),
+	.spi_do(SPI_DO),
+	.spi_ss4(SPI_SS4),
+	.enabled(msu_enabled),
+	.video_enabled(msu_video_enabled),
+	.data_position(msu_data_addr),
+	.data_seek(msu_data_seek),
+	.data_read_next(msu_data_req),
+	.data_ack(msu_data_ack),
+	.data_out(msu_data),
+	.track(msu_track),
+	.track_request(msu_track_request),
+	.track_mounting(msu_track_mounting),
+	.track_missing(msu_track_missing),
+	.volume(msu_volume),
+	.repeat_track(msu_repeat),
+	.playing(msu_playing),
+	.audio_stop(msu_audio_stop),
+	.snes_l(snes_audio_l),
+	.snes_r(snes_audio_r),
+	.mixed_l(audioL),
+	.mixed_r(audioR)
+);
+`else
+assign audioL = snes_audio_l;
+assign audioR = snes_audio_r;
+`endif
 
 hybrid_pwm_sd dacl
 (
@@ -1215,7 +1292,7 @@ lightgun lightgun
 
 //////////////////////////// BACKUP RAM /////////////////////
 reg  [19:1] BSRAM_IO_ADDR;
-wire [15:0] BSRAM_IO_D;
+reg  [15:0] BSRAM_IO_D;
 wire [15:0] BSRAM_IO_Q;
 reg  [15:0] bsram_io_q_save;
 reg         bsram_io_req, bsram_io_req_d;
